@@ -12,8 +12,8 @@ driver with parameterized raw SQL. No ORM.
 | | |
 | :--- | :--- |
 | **Live API** | https://eventhive-one-omega.vercel.app |
-| **Interview video** | `<!-- paste your Google Drive or unlisted YouTube link here -->` |
-| **Repository** | `<!-- paste your public GitHub URL here -->` |
+| **Interview video** | `<!-- paste your Google Drive link here -->` |
+| **Repository** | https://github.com/nuruzaman-milon/EventHive |
 
 ## Tech stack
 
@@ -26,7 +26,7 @@ driver with parameterized raw SQL. No ORM.
 | Auth | `jsonwebtoken` (HS256), payload `{ id, role }` |
 | Passwords | `bcryptjs`, 10 salt rounds |
 | Validation | Zod 4 through a reusable `validateRequest` middleware |
-| Modules | ESM (`"type": "module"`), run with `tsx` |
+| Modules | ESM (`"type": "module"`), `tsx` in development, bundled with `tsup` for production |
 
 ## Architecture
 
@@ -113,8 +113,8 @@ npm run dev      # watch mode on http://localhost:5000
 | Script | Purpose |
 | :--- | :--- |
 | `npm run dev` | Start in watch mode via `tsx` |
-| `npm start` | Start the server (used in production) |
-| `npm run build` | Compile to `dist/` with `tsc` |
+| `npm start` | Run the built server (`node dist/server.js`) |
+| `npm run build` | Bundle `src/server.ts` into `dist/` with `tsup` |
 | `npm run typecheck` | `tsc --noEmit` |
 
 ## Database schema
@@ -512,17 +512,34 @@ Errors: `400` invalid id / event already passed · `401` · `403` belongs to ano
 
 ## Deployment
 
-Hosted Postgres (NeonDB / Supabase / Aiven) plus a Node host (Render / Railway / Vercel).
-
-On Render:
-
-| Setting | Value |
+| Part | Service |
 | :--- | :--- |
-| Build command | `npm install` |
-| Start command | `npm start` |
-| Environment | `DATABASE_URL`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `PORT` |
+| Database | **NeonDB** (hosted PostgreSQL) |
+| Backend | **Vercel** (`@vercel/node`) |
+
+The server is bundled with `tsup` into `dist/server.js`, and `vercel.json` routes every
+request to that file.
+
+Deploy steps:
+
+```bash
+npm install -g vercel
+vercel login
+npm run build
+vercel --prod
+```
+
+Environment variables set in the Vercel project (Production):
+
+| Variable | Value |
+| :--- | :--- |
+| `DATABASE_URL` | NeonDB connection string |
+| `JWT_SECRET` | Secret used to sign JWTs |
+| `JWT_EXPIRES_IN` | Token lifetime, e.g. `7d` |
+
+`.env` is never uploaded (`.vercelignore`, `.gitignore`).
 
 No migration step is needed: `initDB()` creates the tables on the first boot against the
-hosted database.
+NeonDB database.
 
 `GET /` returns `200` and is suitable as a health check endpoint.

@@ -1,0 +1,522 @@
+###############################################################################
+# EventHive API - manual test file
+#
+# How to run (VS Code):
+#   1. Install the "REST Client" extension (publisher: Huachao Mao).
+#   2. Start the server:  npm run dev
+#   3. Click the "Send Request" link that appears above every request below.
+#
+# Run the file top to bottom the first time. Requests marked [capture] store a
+# value from their response (token / id) into a variable that later requests
+# reuse, so you never have to copy a token by hand.
+#
+# Success shape:  { "success": true,  "message": "...", "data": ... }
+# Error shape:    { "success": false, "message": "...", "errors": [ ... ] }
+#                 ("errors" only appears on validation failures)
+###############################################################################
+
+@baseUrl = http://localhost:8000
+@api = {{baseUrl}}/api/v1
+
+@organizerEmail = organizer@eventhive.test
+@organizer2Email = organizer2@eventhive.test
+@attendeeEmail = attendee@eventhive.test
+@password = pass1234
+
+# Change these if your clock ever moves past them.
+@futureDate = 2027-06-20T18:00:00.000Z
+@pastDate = 2020-01-01T10:00:00.000Z
+
+
+###############################################################################
+# 0. HEALTH CHECK
+###############################################################################
+
+### 0.1 Root route -> 200 "EventHive API is running"
+GET {{baseUrl}}/
+
+
+###############################################################################
+# 1. AUTH  -  /api/v1/auth
+###############################################################################
+
+### 1.1 Signup organizer -> 201
+# Re-running this answers 409 (email already registered), which is fine.
+POST {{api}}/auth/signup
+Content-Type: application/json
+
+{
+  "name": "Olivia Organizer",
+  "email": "{{organizerEmail}}",
+  "password": "{{password}}",
+  "role": "organizer"
+}
+
+### 1.2 Signup a second organizer (used by the 403 ownership tests) -> 201
+POST {{api}}/auth/signup
+Content-Type: application/json
+
+{
+  "name": "Omar Organizer",
+  "email": "{{organizer2Email}}",
+  "password": "{{password}}",
+  "role": "organizer"
+}
+
+### 1.3 Signup attendee (role omitted -> defaults to "attendee") -> 201
+POST {{api}}/auth/signup
+Content-Type: application/json
+
+{
+  "name": "Adam Attendee",
+  "email": "{{attendeeEmail}}",
+  "password": "{{password}}"
+}
+
+### 1.4 Duplicate email -> 409 "Email is already registered"
+POST {{api}}/auth/signup
+Content-Type: application/json
+
+{
+  "name": "Adam Again",
+  "email": "{{attendeeEmail}}",
+  "password": "{{password}}"
+}
+
+### 1.5 Validation error -> 400 "Validation Error" with errors[]
+# empty name, bad email, password under 6 chars, role outside the enum
+POST {{api}}/auth/signup
+Content-Type: application/json
+
+{
+  "name": "",
+  "email": "not-an-email",
+  "password": "123",
+  "role": "admin"
+}
+
+### 1.6 [capture] Login organizer -> 200 with token
+# @name loginOrganizer
+POST {{api}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{organizerEmail}}",
+  "password": "{{password}}"
+}
+
+@organizerToken = {{loginOrganizer.response.body.$.data.token}}
+
+### 1.7 [capture] Login second organizer -> 200 with token
+# @name loginOrganizer2
+POST {{api}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{organizer2Email}}",
+  "password": "{{password}}"
+}
+
+@organizer2Token = {{loginOrganizer2.response.body.$.data.token}}
+
+### 1.8 [capture] Login attendee -> 200 with token
+# @name loginAttendee
+POST {{api}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{attendeeEmail}}",
+  "password": "{{password}}"
+}
+
+@attendeeToken = {{loginAttendee.response.body.$.data.token}}
+
+### 1.9 Wrong password -> 401 "Invalid email or password"
+POST {{api}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{attendeeEmail}}",
+  "password": "wrong-password"
+}
+
+### 1.10 Unknown email -> 401 with the same message, so accounts stay hidden
+POST {{api}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "nobody@eventhive.test",
+  "password": "{{password}}"
+}
+
+
+###############################################################################
+# 2. EVENTS  -  /api/v1/events
+###############################################################################
+
+### 2.1 [capture] Create event (organizer only) -> 201
+# available_seats comes back equal to total_seats.
+# @name createEvent
+POST {{api}}/events
+Authorization: Bearer {{organizerToken}}
+Content-Type: application/json
+
+{
+  "title": "Tech Conference 2027",
+  "description": "A full day of talks on backend engineering.",
+  "category": "Technology",
+  "date": "{{futureDate}}",
+  "location": "Dhaka, Bangladesh",
+  "total_seats": 100,
+  "price": 49.99
+}
+
+@eventId = {{createEvent.response.body.$.data.id}}
+
+### 2.2 [capture] Create a two-seat event (for the insufficient-seats test) -> 201
+# @name createSmallEvent
+POST {{api}}/events
+Authorization: Bearer {{organizerToken}}
+Content-Type: application/json
+
+{
+  "title": "Intimate Jazz Night",
+  "description": "Two seats only, on purpose.",
+  "category": "Music",
+  "date": "{{futureDate}}",
+  "location": "Chattogram, Bangladesh",
+  "total_seats": 2,
+  "price": 10
+}
+
+@smallEventId = {{createSmallEvent.response.body.$.data.id}}
+
+### 2.3 [capture] Create a past event (allowed here, blocked when booking) -> 201
+# @name createPastEvent
+POST {{api}}/events
+Authorization: Bearer {{organizerToken}}
+Content-Type: application/json
+
+{
+  "title": "Retro Expo 2020",
+  "description": "This one is already over.",
+  "category": "Expo",
+  "date": "{{pastDate}}",
+  "location": "Sylhet, Bangladesh",
+  "total_seats": 50,
+  "price": 0
+}
+
+@pastEventId = {{createPastEvent.response.body.$.data.id}}
+
+### 2.4 Create without a token -> 401 "Unauthorized access!!"
+POST {{api}}/events
+Content-Type: application/json
+
+{
+  "title": "No Token Event",
+  "description": "Should never be created.",
+  "category": "Technology",
+  "date": "{{futureDate}}",
+  "location": "Dhaka",
+  "total_seats": 10,
+  "price": 5
+}
+
+### 2.5 Create as an attendee -> 403 "Forbidden!! You do not have permission."
+POST {{api}}/events
+Authorization: Bearer {{attendeeToken}}
+Content-Type: application/json
+
+{
+  "title": "Attendee Event",
+  "description": "Attendees cannot create events.",
+  "category": "Technology",
+  "date": "{{futureDate}}",
+  "location": "Dhaka",
+  "total_seats": 10,
+  "price": 5
+}
+
+### 2.6 Create with a garbage token -> 401 "Invalid or expired authentication token"
+POST {{api}}/events
+Authorization: Bearer not.a.real.token
+Content-Type: application/json
+
+{
+  "title": "Bad Token Event",
+  "description": "Should never be created.",
+  "category": "Technology",
+  "date": "{{futureDate}}",
+  "location": "Dhaka",
+  "total_seats": 10,
+  "price": 5
+}
+
+### 2.7 Invalid create body -> 400 "Validation Error" with errors[]
+# empty title, missing description, unparsable date, zero seats, negative price
+POST {{api}}/events
+Authorization: Bearer {{organizerToken}}
+Content-Type: application/json
+
+{
+  "title": "",
+  "category": "Technology",
+  "date": "not-a-date",
+  "location": "Dhaka",
+  "total_seats": 0,
+  "price": -5
+}
+
+### 2.8 Get all events (public, newest first) -> 200
+GET {{api}}/events
+
+### 2.9 Search by title or description -> 200
+GET {{api}}/events?search=tech
+
+### 2.10 Search with no match -> 200 with "data": []
+GET {{api}}/events?search=zzzzzzzz
+
+### 2.11 Get a single event (public, nested organizer) -> 200
+GET {{api}}/events/{{eventId}}
+
+### 2.12 Get a missing event -> 404 "Event not found"
+GET {{api}}/events/999999
+
+### 2.13 Get with a non numeric id -> 400 "Invalid id parameter"
+GET {{api}}/events/abc
+
+### 2.14 Partial update of an owned event -> 200
+PATCH {{api}}/events/{{eventId}}
+Authorization: Bearer {{organizerToken}}
+Content-Type: application/json
+
+{
+  "title": "Tech Conference 2027 (Updated)",
+  "price": 59.99
+}
+
+### 2.15 Shrink the capacity - available_seats is recalculated -> 200
+# available_seats = new total_seats minus confirmed tickets sold. Send this
+# again after booking 2 tickets in 3.1 and it should come back as 78.
+PATCH {{api}}/events/{{eventId}}
+Authorization: Bearer {{organizerToken}}
+Content-Type: application/json
+
+{
+  "total_seats": 80
+}
+
+### 2.16 Update an event owned by the other organizer -> 403
+PATCH {{api}}/events/{{eventId}}
+Authorization: Bearer {{organizer2Token}}
+Content-Type: application/json
+
+{
+  "title": "Hijacked Title"
+}
+
+### 2.17 Update as an attendee -> 403 (ownership decides this route, not role)
+PATCH {{api}}/events/{{eventId}}
+Authorization: Bearer {{attendeeToken}}
+Content-Type: application/json
+
+{
+  "title": "Attendee Title"
+}
+
+### 2.18 Update a missing event -> 404 (existence is checked before ownership)
+PATCH {{api}}/events/999999
+Authorization: Bearer {{organizerToken}}
+Content-Type: application/json
+
+{
+  "title": "Ghost Event"
+}
+
+### 2.19 Update with an empty body -> 400 "At least one updatable field must be provided"
+PATCH {{api}}/events/{{eventId}}
+Authorization: Bearer {{organizerToken}}
+Content-Type: application/json
+
+{}
+
+
+###############################################################################
+# 3. BOOKINGS  -  /api/v1/bookings
+###############################################################################
+
+### 3.1 [capture] Book tickets -> 201
+# total_price = event price x tickets_booked, and the event loses 2 seats.
+# @name createBooking
+POST {{api}}/bookings
+Authorization: Bearer {{attendeeToken}}
+Content-Type: application/json
+
+{
+  "event_id": {{eventId}},
+  "tickets_booked": 2
+}
+
+@bookingId = {{createBooking.response.body.$.data.id}}
+
+### 3.2 Book without a token -> 401
+POST {{api}}/bookings
+Content-Type: application/json
+
+{
+  "event_id": {{eventId}},
+  "tickets_booked": 1
+}
+
+### 3.3 Organizer booking their own event -> 403
+POST {{api}}/bookings
+Authorization: Bearer {{organizerToken}}
+Content-Type: application/json
+
+{
+  "event_id": {{eventId}},
+  "tickets_booked": 1
+}
+
+### 3.4 [capture] Second organizer booking an event they do not own -> 201
+# Booking is open to any authenticated user, not only attendees.
+# @name createBooking2
+POST {{api}}/bookings
+Authorization: Bearer {{organizer2Token}}
+Content-Type: application/json
+
+{
+  "event_id": {{eventId}},
+  "tickets_booked": 1
+}
+
+@booking2Id = {{createBooking2.response.body.$.data.id}}
+
+### 3.5 Shrink the event below the 3 tickets already sold -> 400
+# 3.1 and 3.4 together sold 3 tickets, so total_seats can no longer drop to 1.
+PATCH {{api}}/events/{{eventId}}
+Authorization: Bearer {{organizerToken}}
+Content-Type: application/json
+
+{
+  "total_seats": 1
+}
+
+### 3.6 More tickets than seats -> 400 "Insufficient available seats for this event"
+POST {{api}}/bookings
+Authorization: Bearer {{attendeeToken}}
+Content-Type: application/json
+
+{
+  "event_id": {{smallEventId}},
+  "tickets_booked": 5
+}
+
+### 3.7 Booking an event that already happened -> 400 "This event has already passed"
+POST {{api}}/bookings
+Authorization: Bearer {{attendeeToken}}
+Content-Type: application/json
+
+{
+  "event_id": {{pastEventId}},
+  "tickets_booked": 1
+}
+
+### 3.8 Booking a missing event -> 404 "Event not found"
+POST {{api}}/bookings
+Authorization: Bearer {{attendeeToken}}
+Content-Type: application/json
+
+{
+  "event_id": 999999,
+  "tickets_booked": 1
+}
+
+### 3.9 Invalid booking body -> 400 "Validation Error" with errors[]
+# event_id sent as a string, tickets_booked is not positive
+POST {{api}}/bookings
+Authorization: Bearer {{attendeeToken}}
+Content-Type: application/json
+
+{
+  "event_id": "1",
+  "tickets_booked": 0
+}
+
+### 3.10 My bookings (only the caller's own, event nested) -> 200
+GET {{api}}/bookings
+Authorization: Bearer {{attendeeToken}}
+
+### 3.11 My bookings as the first organizer -> 200 with "data": []
+# Proves the list is scoped to the logged in user.
+GET {{api}}/bookings
+Authorization: Bearer {{organizerToken}}
+
+### 3.12 My bookings without a token -> 401
+GET {{api}}/bookings
+
+### 3.13 Cancel a booking that belongs to someone else -> 403
+PATCH {{api}}/bookings/{{bookingId}}/cancel
+Authorization: Bearer {{organizer2Token}}
+
+### 3.14 Cancel a missing booking -> 404 "Booking not found"
+PATCH {{api}}/bookings/999999/cancel
+Authorization: Bearer {{attendeeToken}}
+
+### 3.15 Cancel with a non numeric id -> 400 "Invalid id parameter"
+PATCH {{api}}/bookings/abc/cancel
+Authorization: Bearer {{attendeeToken}}
+
+### 3.16 Cancel own booking -> 200, status becomes "cancelled" and seats return
+PATCH {{api}}/bookings/{{bookingId}}/cancel
+Authorization: Bearer {{attendeeToken}}
+
+### 3.17 Cancel the same booking again -> 409 "Booking is already cancelled"
+PATCH {{api}}/bookings/{{bookingId}}/cancel
+Authorization: Bearer {{attendeeToken}}
+
+### 3.18 Check the seats were released -> 200
+# available_seats is back up by the 2 tickets from 3.1.
+GET {{api}}/events/{{eventId}}
+
+
+###############################################################################
+# 4. DELETE  -  run this section last
+###############################################################################
+
+### 4.1 Delete an event that still has a confirmed booking -> 400
+# The booking from 3.4 is still confirmed, so the delete is refused.
+DELETE {{api}}/events/{{eventId}}
+Authorization: Bearer {{organizerToken}}
+
+### 4.2 Cancel that last confirmed booking -> 200
+PATCH {{api}}/bookings/{{booking2Id}}/cancel
+Authorization: Bearer {{organizer2Token}}
+
+### 4.3 Delete the same event again -> 200, "data": null
+# Cancelled bookings go with the event through ON DELETE CASCADE.
+DELETE {{api}}/events/{{eventId}}
+Authorization: Bearer {{organizerToken}}
+
+### 4.4 Delete an event owned by the other organizer -> 403
+DELETE {{api}}/events/{{smallEventId}}
+Authorization: Bearer {{organizer2Token}}
+
+### 4.5 Delete without a token -> 401
+DELETE {{api}}/events/{{smallEventId}}
+
+### 4.6 Delete a missing event -> 404
+DELETE {{api}}/events/999999
+Authorization: Bearer {{organizerToken}}
+
+### 4.7 Delete an event with no confirmed bookings -> 200
+DELETE {{api}}/events/{{smallEventId}}
+Authorization: Bearer {{organizerToken}}
+
+### 4.8 Confirm it is gone -> 404
+GET {{api}}/events/{{smallEventId}}
+
+### 4.9 Clean up the past event -> 200
+DELETE {{api}}/events/{{pastEventId}}
+Authorization: Bearer {{organizerToken}}
